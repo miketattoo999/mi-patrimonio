@@ -1,8 +1,12 @@
 // Alta, edición y actualización rápida de saldos.
 
+import { staleItems } from '../calc.js';
 import { ASSET_CATEGORIES, CATEGORIES, DEBT_CATEGORIES, getCategory } from '../categories.js';
-import { formatForInput, parseAmount } from '../money.js';
-import { amountInput, confirmDialog, field, h, openSheet, toast, trySave } from '../ui.js';
+import { formatForInput, numberForInput, parseAmount, parseNumber } from '../money.js';
+import { isAutoPriced } from '../prices.js';
+import { amountInput, field, h, openSheet, toast, trySave } from '../ui.js';
+import { removeButton } from './common.js';
+import { investmentForm } from './investment-form.js';
 
 export function openAddItem(ctx, kind) {
   const sheet = openSheet({
@@ -53,6 +57,7 @@ function categoryPicker(kind, onPick) {
 }
 
 function itemForm(ctx, category, item, close) {
+  if (category.id === 'invest') return investmentForm(ctx, category, item, close);
   const debt = category.kind === 'debt';
   const known = [...new Set(ctx.store.state.items.map((other) => other.entity).filter(Boolean))];
 
@@ -75,14 +80,6 @@ function itemForm(ctx, category, item, close) {
   const negative =
     category.id === 'bank' &&
     h('input', { type: 'checkbox', checked: (item?.valueCents ?? 0) < 0 });
-
-  const contributed =
-    category.id === 'invest' &&
-    field({
-      label: 'Cuánto has metido en total (opcional)',
-      hint: 'Para ver cuánto ganas o pierdes.',
-      input: money(item?.contributedCents),
-    });
 
   const payment = debt && field({ label: 'Cuota mensual (€, opcional)', input: money(item?.paymentCents) });
   const rate =
@@ -160,7 +157,6 @@ function itemForm(ctx, category, item, close) {
       notes: notes.input.value,
       valueCents: negative && negative.checked && amount ? -amount : amount,
     };
-    if (contributed) data.contributedCents = read(contributed);
     if (debt) {
       data.paymentCents = read(payment);
       data.initialCents = read(initial);
@@ -179,19 +175,6 @@ function itemForm(ctx, category, item, close) {
     }
   }
 
-  async function remove() {
-    const accepted = await confirmDialog({
-      title: 'Eliminar',
-      message: `¿Eliminar «${item.name}»? No se puede deshacer.`,
-      confirmLabel: 'Eliminar',
-      danger: true,
-    });
-    if (accepted && trySave(() => ctx.store.deleteItem(item.id))) {
-      close();
-      toast('Eliminado');
-    }
-  }
-
   const form = h(
     'form',
     { novalidate: true, onsubmit: submit },
@@ -200,39 +183,52 @@ function itemForm(ctx, category, item, close) {
     name.element,
     entity.element,
     h('datalist', { id: 'entities' }, known.map((option) => h('option', { value: option }))),
-    contributed && contributed.element,
     debt && [payment.element, rate.element, day.element, initial.element],
     notes.element,
     h('button', { type: 'submit', class: 'btn btn-primary' }, 'Guardar'),
-    item && h('button', { type: 'button', class: 'btn btn-link negative', onclick: remove }, 'Eliminar'),
+    item && removeButton(ctx, item, close),
   );
   return form;
 }
 
 export function openQuickUpdate(ctx) {
-  const { items } = ctx.store.state;
+  const { items, settings } = ctx.store.state;
+  const token = ctx.isDemo ? '' : settings.quotesToken;
+  // Una inversión automática que lleva tiempo sin precio vuelve a pedirse a mano.
+  const stale = new Set(staleItems(items, ctx.today));
+  const automatic = items.filter((item) => isAutoPriced(item, token) && !stale.has(item));
   const rows = CATEGORIES.flatMap((category) =>
     items
-      .filter((item) => item.category === category.id)
-      .map((item) => ({
-        item,
-        category,
-        control: field({
-          label: [`${category.icon} ${item.name}`, item.entity].filter(Boolean).join(' · '),
-          input: amountInput({ value: formatForInput(item.valueCents), enterkeyhint: 'next' }),
-        }),
-      })),
+      .filter((item) => item.category === category.id && !automatic.includes(item))
+      .map((item) => {
+        const byUnits = item.units !== null;
+        return {
+          item,
+          category,
+          byUnits,
+          control: field({
+            label: [`${category.icon} ${item.name}`, item.entity, byUnits && `precio (${item.currency})`]
+              .filter(Boolean)
+              .join(' · '),
+            input: amountInput({
+              value: byUnits ? numberForInput(item.price) : formatForInput(item.valueCents),
+              enterkeyhint: 'next',
+            }),
+          }),
+        };
+      }),
   );
 
   function submit(event) {
     event.preventDefault();
     const changes = [];
     let firstError = null;
-    for (const { item, category, control } of rows) {
-      const parsed = parseAmount(control.input.value.trim());
+    for (const { item, category, byUnits, control } of rows) {
+      const raw = control.input.value.trim();
+      const parsed = byUnits ? parseNumber(raw) : parseAmount(raw);
       const valid = parsed !== null && (parsed >= 0 || category.id === 'bank');
       control.setError(valid ? '' : 'Cantidad no válida');
-      if (valid) changes.push({ id: item.id, valueCents: parsed });
+      if (valid) changes.push(byUnits ? { id: item.id, price: parsed } : { id: item.id, valueCents: parsed });
       else firstError ??= control.input;
     }
     if (firstError) {
@@ -257,6 +253,8 @@ export function openQuickUpdate(ctx) {
       'form',
       { novalidate: true, onsubmit: submit },
       h('p', { class: 'muted' }, 'Cambia solo lo que haya variado. Al guardar, todo queda como revisado hoy.'),
+      automatic.length > 0 &&
+        h('p', { class: 'muted' }, `No hace falta tocar ${automatic.length === 1 ? '1 inversión que se actualiza sola' : `${automatic.length} inversiones que se actualizan solas`}.`),
       section('Lo que tengo', 'asset'),
       section('Lo que debo (pendiente)', 'debt'),
       h('div', { class: 'sticky-actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, 'Guardar')),

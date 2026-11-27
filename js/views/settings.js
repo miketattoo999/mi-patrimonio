@@ -1,5 +1,6 @@
 import { formatDate, todayISO } from '../dates.js';
 import { formatForInput, parseAmount } from '../money.js';
+import { requestsLeft } from '../quotes.js';
 import { parseBackup } from '../store.js';
 import { amountInput, confirmDialog, field, h, toast, trySave } from '../ui.js';
 import { button, card, page } from './common.js';
@@ -9,13 +10,15 @@ export function renderSettings(ctx) {
     ctx,
     'Ajustes',
     expensesCard(ctx),
+    !ctx.isDemo && pricesCard(ctx),
     ctx.isDemo
       ? card('Datos', h('p', { class: 'muted' }, 'Sal de los datos de ejemplo para hacer copias o borrar tus datos.'))
       : [backupCard(ctx), dangerCard(ctx)],
     ctx.isInstallable && installCard(),
     card(
       'Privacidad',
-      h('p', { class: 'muted' }, 'Todo se guarda solo en este dispositivo. La app no envía tus datos a ningún sitio. Si borras la app o los datos de Safari, se pierden: guarda copias de seguridad.'),
+      h('p', { class: 'muted' }, 'Tus cifras se guardan solo en este dispositivo. Si borras la app o los datos de Safari, se pierden: guarda copias de seguridad.'),
+      h('p', { class: 'muted' }, 'Para los precios, la app envía a Leeway los activos que buscas o sigues y tu clave, y a Frankfurter las divisas. Nunca envía cantidades ni saldos.'),
     ),
   );
 }
@@ -47,6 +50,102 @@ function expensesCard(ctx) {
       expenses.element,
       h('button', { type: 'submit', class: 'btn btn-soft' }, 'Guardar'),
     ),
+  );
+}
+
+const footnote = () =>
+  h('p', { class: 'footnote' }, 'Plan gratuito de Leeway: 50 consultas al día y solo para uso particular. Cada activo gasta 1 al día y cada búsqueda, 1. Los precios son de cierre y se piden al abrir la app.');
+
+function pricesCard(ctx) {
+  const { quotesToken } = ctx.store.state.settings;
+  if (quotesToken) {
+    const status = h('p', { class: 'muted', role: 'status' }, 'Clave guardada en este dispositivo ✓');
+    return card(
+      'Precios automáticos',
+      status,
+      button('Actualizar precios ahora', () => ctx.updatePrices({ force: true, notify: true }), 'soft'),
+      button(
+        'Ver consultas que quedan hoy',
+        async () => {
+          status.textContent = 'Consultando…';
+          try {
+            const left = await requestsLeft(quotesToken);
+            status.textContent = left === null ? 'La clave funciona.' : `Quedan ${left} consultas hoy.`;
+          } catch (error) {
+            status.textContent = error.message;
+          }
+        },
+        'soft',
+      ),
+      button(
+        'Quitar la clave',
+        async () => {
+          const accepted = await confirmDialog({
+            title: 'Quitar la clave',
+            message: 'Los precios dejarán de actualizarse solos. Tus inversiones no se borran.',
+            confirmLabel: 'Quitar',
+            danger: true,
+          });
+          if (accepted && trySave(() => ctx.store.setSetting('quotesToken', ''))) toast('Clave quitada');
+        },
+        'link',
+      ),
+      footnote(),
+    );
+  }
+
+  const key = field({
+    label: 'Tu clave (API-Token)',
+    input: h('input', {
+      type: 'password',
+      autocomplete: 'off',
+      autocapitalize: 'none',
+      spellcheck: 'false',
+      maxlength: 200,
+    }),
+  });
+  const save = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Comprobar y guardar');
+  return card(
+    'Precios automáticos',
+    h('p', { class: 'muted' }, 'Con una clave gratuita, la app busca tus activos y actualiza sus precios cada día.'),
+    h(
+      'ol',
+      { class: 'steps' },
+      h('li', null, 'Crea una cuenta gratis en ', h('a', { href: 'https://leeway.tech/account', target: '_blank', rel: 'noopener noreferrer' }, 'leeway.tech'), ' (la web está en alemán).'),
+      h('li', null, 'Confirma el correo que te envían.'),
+      h('li', null, 'En tu cuenta, copia el «API-Token» y pégalo aquí.'),
+    ),
+    h(
+      'form',
+      {
+        novalidate: true,
+        onsubmit: async (event) => {
+          event.preventDefault();
+          const token = key.input.value.trim();
+          key.setError();
+          if (!token) {
+            key.setError('Pega aquí la clave');
+            return;
+          }
+          save.disabled = true;
+          try {
+            await requestsLeft(token);
+          } catch (error) {
+            key.setError(error.message);
+            return;
+          } finally {
+            save.disabled = false;
+          }
+          if (trySave(() => ctx.store.setSetting('quotesToken', token))) {
+            toast('Clave guardada');
+            ctx.updatePrices({ notify: true });
+          }
+        },
+      },
+      key.element,
+      save,
+    ),
+    footnote(),
   );
 }
 

@@ -2,7 +2,7 @@ import { ASSET_CATEGORIES } from '../categories.js';
 import { totals } from '../calc.js';
 import { formatMoney } from '../money.js';
 import { h } from '../ui.js';
-import { button, card, itemRow, page } from './common.js';
+import { button, card, itemRow, page, refreshButton } from './common.js';
 
 export function renderAssets(ctx) {
   const { items } = ctx.store.state;
@@ -36,6 +36,7 @@ export function renderAssets(ctx) {
       button('Actualizar saldos', ctx.openQuickUpdate),
       button('Añadir', () => ctx.addItem('asset'), 'soft'),
     ),
+    refreshButton(ctx),
     groups.map((group) =>
       h(
         'section',

@@ -8,6 +8,28 @@ export const STALE_DAYS = 30;
 
 const sum = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
 
+/** Valor en euros de una posición. `fx` son unidades de su divisa por cada euro. */
+export function positionValueCents({ units, price, fx }) {
+  return Math.round(((units * price) / (fx || 1)) * 100);
+}
+
+/**
+ * Ganancia o pérdida latente en euros. Sin el cambio de compra se usa el de hoy,
+ * así que en otras divisas no incluye lo ganado o perdido por el cambio.
+ * Devuelve null si no se sabe cuánto costó.
+ */
+export function itemGain(item) {
+  let cost = null;
+  if (item.units === null || item.units === undefined) {
+    if (item.contributedCents > 0) cost = item.contributedCents;
+  } else if (item.avgPrice !== null) {
+    cost = Math.round(((item.units * item.avgPrice) / (item.buyFx || item.fx || 1)) * 100);
+  }
+  if (cost === null) return null;
+  const gain = item.valueCents - cost;
+  return { cost, gain, ratio: cost > 0 ? gain / cost : null };
+}
+
 export function totals(items) {
   const byCategory = {};
   let assets = 0;
@@ -23,10 +45,12 @@ export function totals(items) {
 export function indicators(items, monthlyExpensesCents) {
   const { assets, debts, byCategory } = totals(items);
   const debtItems = items.filter(isDebt).filter((item) => item.valueCents > 0);
-  const investments = items.filter((item) => item.category === 'invest');
-  const tracked = investments.filter((item) => item.contributedCents > 0);
-  const contributed = sum(tracked, (item) => item.contributedCents);
-  const gain = sum(tracked, (item) => item.valueCents - item.contributedCents);
+  const tracked = items
+    .filter((item) => item.category === 'invest')
+    .map(itemGain)
+    .filter(Boolean);
+  const contributed = sum(tracked, (entry) => entry.cost);
+  const gain = sum(tracked, (entry) => entry.gain);
   const liquidity = (byCategory.bank ?? 0) + (byCategory.cash ?? 0);
   const rated = debtItems.filter((item) => item.ratePct !== null);
 

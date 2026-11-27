@@ -29,6 +29,62 @@ export function parseAmount(input) {
   return cents === 0 ? 0 : sign * cents;
 }
 
+/**
+ * Participaciones, precios y cambios: hasta 8 decimales y nunca negativos.
+ * "12,345" son doce con 345 milésimas; "1.234" sigue siendo mil doscientos treinta y cuatro.
+ */
+export function parseNumber(input) {
+  if (typeof input !== 'string') return null;
+  const text = input.replace(/[\s€$£']/g, '');
+  if (!/^[\d.,]+$/.test(text) || !/\d/.test(text)) return null;
+
+  const lastComma = text.lastIndexOf(',');
+  const lastDot = text.lastIndexOf('.');
+  let whole = text;
+  let decimals = '';
+  if (lastComma !== -1 || lastDot !== -1) {
+    const mark = lastComma > lastDot ? ',' : '.';
+    const other = mark === ',' ? '.' : ',';
+    const pieces = text.split(mark);
+    const mixed = text.includes(other);
+    const onlyGroups = !mixed && (pieces.length > 2 || (mark === '.' && isGrouped(text, '.')));
+    if (onlyGroups) {
+      if (!isGrouped(text, mark)) return null;
+      whole = pieces.join('');
+    } else {
+      if (pieces.length !== 2) return null;
+      [whole, decimals] = pieces;
+      if (mixed) {
+        if (!isGrouped(whole, other)) return null;
+        whole = whole.split(other).join('');
+      }
+    }
+  }
+  if (!/^\d*$/.test(decimals) || decimals.length > 8) return null;
+  const value = Number(`${whole || '0'}.${decimals || '0'}`);
+  return value <= 1_000_000_000_000 ? value : null;
+}
+
+/** Número para rellenar un campo editable: "12,3456". */
+export function numberForInput(value) {
+  if (value === null || value === undefined) return '';
+  return value.toFixed(8).replace(/\.?0+$/, '').replace('.', ',');
+}
+
+export function formatUnits(value) {
+  if (masked) return '••';
+  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 8, useGrouping: 'always' }).format(value);
+}
+
+/** Precio de una participación: es público, no se oculta en modo privado. */
+export function formatPrice(value, currency = 'EUR') {
+  const options = { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 6 : 4, useGrouping: 'always' };
+  const number = new Intl.NumberFormat('es-ES', options).format(value);
+  if (currency === 'GBX') return `${number} peniques`;
+  const symbol = { EUR: '€', USD: '$', GBP: '£' }[currency] ?? currency;
+  return `${number} ${symbol}`;
+}
+
 function splitNumber(text) {
   const lastComma = text.lastIndexOf(',');
   const lastDot = text.lastIndexOf('.');

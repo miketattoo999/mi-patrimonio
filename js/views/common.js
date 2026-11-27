@@ -1,9 +1,11 @@
 // Piezas que comparten las pantallas.
 
+import { itemGain } from '../calc.js';
 import { getCategory } from '../categories.js';
-import { relativeDays } from '../dates.js';
-import { formatMoney, formatPercent } from '../money.js';
-import { h, svg, trySave } from '../ui.js';
+import { formatDate, relativeDays } from '../dates.js';
+import { formatMoney, formatPercent, formatPrice, formatUnits } from '../money.js';
+import { isAutoPriced } from '../prices.js';
+import { confirmDialog, h, svg, toast, trySave } from '../ui.js';
 
 export function eyeButton(ctx) {
   const hidden = ctx.store.state.settings.hideAmounts;
@@ -51,6 +53,23 @@ export function tile({ label, value, detail, tone }) {
   );
 }
 
+/** Botón para pedir precios nuevos; solo aparece si hay activos con precio automático. */
+export function refreshButton(ctx) {
+  const { items, settings } = ctx.store.state;
+  const auto = !ctx.isDemo && items.some((item) => isAutoPriced(item, settings.quotesToken));
+  if (!auto) return null;
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-soft',
+      disabled: ctx.pricesRunning,
+      onclick: () => ctx.updatePrices({ force: true, notify: true }),
+    },
+    ctx.pricesRunning ? 'Actualizando precios…' : 'Actualizar precios',
+  );
+}
+
 /** Texto de ganancia o pérdida con flecha, para no depender solo del color. */
 export function gainText(gainCents, ratio) {
   const arrow = gainCents > 0 ? '▲ ' : gainCents < 0 ? '▼ ' : '';
@@ -62,10 +81,30 @@ export function gainText(gainCents, ratio) {
   );
 }
 
+export function removeButton(ctx, item, close) {
+  async function remove() {
+    const accepted = await confirmDialog({
+      title: 'Eliminar',
+      message: `¿Eliminar «${item.name}»? No se puede deshacer.`,
+      confirmLabel: 'Eliminar',
+      danger: true,
+    });
+    if (accepted && trySave(() => ctx.store.deleteItem(item.id))) {
+      close();
+      toast('Eliminado');
+    }
+  }
+  return h('button', { type: 'button', class: 'btn btn-link negative', onclick: remove }, 'Eliminar');
+}
+
 export function itemRow(ctx, item) {
   const category = getCategory(item.category);
-  const when = relativeDays(item.updatedAt, ctx.today);
-  const gain = item.contributedCents > 0 ? item.valueCents - item.contributedCents : null;
+  const byUnits = item.units !== null;
+  const when =
+    byUnits && item.priceDate
+      ? `precio del ${formatDate(item.priceDate, { year: false })}`
+      : relativeDays(item.updatedAt, ctx.today);
+  const result = item.category === 'invest' ? itemGain(item) : null;
   return h(
     'button',
     { type: 'button', class: 'item-row', onclick: () => ctx.editItem(item) },
@@ -74,13 +113,15 @@ export function itemRow(ctx, item) {
       'span',
       { class: 'item-main' },
       h('span', { class: 'item-name' }, item.name),
+      byUnits &&
+        h('span', { class: 'item-sub' }, `${formatUnits(item.units)} × ${formatPrice(item.price, item.currency)}`),
       h('span', { class: 'item-sub' }, [item.entity, when].filter(Boolean).join(' · ')),
     ),
     h(
       'span',
       { class: 'item-side' },
       h('span', { class: `item-value${item.valueCents < 0 ? ' negative' : ''}` }, formatMoney(item.valueCents)),
-      gain !== null && h('span', { class: 'item-sub' }, gainText(gain, gain / item.contributedCents)),
+      result && h('span', { class: 'item-sub' }, gainText(result.gain, result.ratio)),
     ),
   );
 }

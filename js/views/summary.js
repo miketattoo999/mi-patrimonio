@@ -4,7 +4,7 @@ import { compareBars, donut, lineChart } from '../charts.js';
 import { addMonths, daysBetween, formatDate, formatMonthYear } from '../dates.js';
 import { formatMoney, formatPercent } from '../money.js';
 import { h } from '../ui.js';
-import { button, card, gainText, page, tile } from './common.js';
+import { button, card, gainText, itemRow, page, refreshButton, tile } from './common.js';
 
 const RANGES = [
   { label: '3 meses', days: 92 },
@@ -28,6 +28,7 @@ export function renderSummary(ctx) {
     button('Actualizar saldos', ctx.openQuickUpdate),
     categoryCard('Lo que tienes', ASSET_CATEGORIES, sums.byCategory, 'Total'),
     sums.debts > 0 && categoryCard('Lo que debes', DEBT_CATEGORIES, sums.byCategory, 'Deuda'),
+    investmentsCard(ctx, info),
     sums.debts > 0 && balanceCard(sums, info),
     evolutionCard(ctx),
     h('h2', { class: 'section-title' }, 'Datos clave'),
@@ -42,7 +43,7 @@ function welcome(ctx) {
     h('div', { class: 'welcome-art', 'aria-hidden': 'true' }),
     h('h2', null, 'Todo tu dinero en un solo sitio'),
     h('p', null, 'Apunta tus cuentas, efectivo, fondos y deudas. La app calcula tu patrimonio y dibuja las gráficas.'),
-    h('p', { class: 'muted' }, 'Tus datos se quedan en este dispositivo: no hay cuentas, servidores ni publicidad.'),
+    h('p', { class: 'muted' }, 'Tus cifras se quedan en este dispositivo. Sin publicidad ni servidor propio.'),
     ctx.isInstallable &&
       h('p', { class: 'notice' }, 'En el iPhone, instálala antes de meter datos: botón Compartir → «Añadir a pantalla de inicio». Lo que apuntes en Safari no pasa a la app instalada.'),
     button('Añadir mi primera cuenta', () => ctx.addItem()),
@@ -113,6 +114,26 @@ function categoryCard(title, categories, byCategory, totalLabel) {
     (byCategory.bank ?? 0) < 0 &&
       totalLabel === 'Total' &&
       h('p', { class: 'muted' }, `Las cuentas suman en negativo (${formatMoney(byCategory.bank)}) y no aparecen en el gráfico.`),
+  );
+}
+
+function investmentsCard(ctx, info) {
+  const positions = ctx.store.state.items
+    .filter((item) => item.category === 'invest')
+    .sort((a, b) => b.valueCents - a.valueCents);
+  if (!positions.length) return null;
+  return card(
+    'Mis inversiones',
+    info.investmentGain === null
+      ? h('p', { class: 'muted' }, 'Pon el precio medio de compra para ver cuánto ganas o pierdes.')
+      : h(
+          'div',
+          { class: 'pnl' },
+          h('span', { class: 'muted' }, 'Ganancia o pérdida latente'),
+          h('strong', null, gainText(info.investmentGain, info.investmentReturn)),
+        ),
+    positions.map((item) => itemRow(ctx, item)),
+    refreshButton(ctx),
   );
 }
 

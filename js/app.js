@@ -1,6 +1,7 @@
 import { todayISO } from './dates.js';
 import { demoState } from './demo.js';
 import { setMasked } from './money.js';
+import { refreshPrices } from './prices.js';
 import { createStore, memoryStorage, STORAGE_KEY } from './store.js';
 import { h, svg, toast } from './ui.js';
 import { renderAssets } from './views/assets.js';
@@ -49,6 +50,10 @@ const ctx = {
     return todayISO();
   },
   isInstallable: !standalone,
+  get pricesRunning() {
+    return pricesRunning;
+  },
+  updatePrices,
   render,
   navigate(id) {
     location.hash = id;
@@ -69,6 +74,40 @@ const ctx = {
     window.scrollTo(0, 0);
   },
 };
+
+let pricesRunning = false;
+let lastPriceError = '';
+
+/**
+ * Pide los precios que falten hoy. `force` los vuelve a pedir todos y `notify`
+ * cuenta el resultado (cuando lo pide la persona).
+ */
+async function updatePrices({ force = false, notify = false } = {}) {
+  if (pricesRunning || ctx.isDemo) return;
+  pricesRunning = true;
+  if (force) render();
+  try {
+    // Siempre sobre el almacén vigente: otra pestaña puede recargarlo mientras esperamos.
+    const current = {
+      get state() {
+        return realStore.state;
+      },
+      applyQuotes: (updates) => realStore.applyQuotes(updates),
+    };
+    const { updated, missing, error } = await refreshPrices(current, { force });
+    // Sin pedirlo, cada fallo se avisa una sola vez.
+    if (error && (notify || error.message !== lastPriceError)) toast(error.message);
+    else if (missing.length && notify) toast(`Sin precio para: ${missing.join(', ')}`);
+    else if (notify) toast(updated ? 'Precios actualizados' : 'No había precios que actualizar');
+    lastPriceError = error?.message ?? '';
+  } catch (error) {
+    console.warn(error.name);
+    toast('No se han podido actualizar los precios');
+  } finally {
+    pricesRunning = false;
+    if (force) render();
+  }
+}
 
 function currentTab() {
   return TABS.find((tab) => `#${tab.id}` === location.hash) ?? TABS[0];
@@ -146,18 +185,22 @@ window.addEventListener('storage', (event) => {
   watch();
 });
 
-// Al volver a la app otro día, las fechas se recalculan.
+// Al volver a la app, se recalculan las fechas y se piden los precios del día.
 let renderedDay = todayISO();
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && renderedDay !== todayISO()) {
+  if (document.visibilityState !== 'visible') return;
+  if (renderedDay !== todayISO()) {
     renderedDay = todayISO();
     render();
   }
+  updatePrices();
 });
+window.addEventListener('online', () => updatePrices());
 
 loadRealStore();
 watch();
 askToPersist();
+updatePrices();
 
 if (!device.persistent) {
   toast('Este navegador no deja guardar datos (¿modo privado?). Lo que apuntes se perderá.');

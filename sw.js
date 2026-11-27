@@ -1,6 +1,7 @@
 // Permite abrir la app sin conexión. Con conexión siempre coge la versión más nueva.
 
-const CACHE = 'patrimonio-v1';
+// Subir el número cada vez que se publiquen cambios.
+const CACHE = 'patrimonio-v2';
 
 const FILES = [
   './',
@@ -14,12 +15,15 @@ const FILES = [
   './js/dates.js',
   './js/demo.js',
   './js/money.js',
+  './js/prices.js',
+  './js/quotes.js',
   './js/store.js',
   './js/ui.js',
   './js/views/assets.js',
   './js/views/common.js',
   './js/views/debts.js',
   './js/views/forms.js',
+  './js/views/investment-form.js',
   './js/views/settings.js',
   './js/views/summary.js',
   './icons/icon-180.png',
@@ -31,7 +35,8 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(FILES))
+      // `reload` evita guardar copias antiguas de la caché del navegador.
+      .then((cache) => cache.addAll(FILES.map((file) => new Request(file, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });

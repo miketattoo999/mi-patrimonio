@@ -1,18 +1,28 @@
 // Guarda los datos en el propio dispositivo. Nada sale a internet.
 
 import { getCategory } from './categories.js';
-import { totals, upsertSnapshot } from './calc.js';
+import { positionValueCents, totals, upsertSnapshot } from './calc.js';
 import { isISODate, todayISO } from './dates.js';
+import { isSymbol, normalizeCurrency } from './quotes.js';
 
+// El nombre de la clave no cambia nunca: ahí están los datos del usuario.
 export const STORAGE_KEY = 'patrimonio:v1';
-export const SCHEMA_VERSION = 1;
+// 2: inversiones por participaciones, cotizaciones y clave de precios.
+export const SCHEMA_VERSION = 2;
+const READABLE_VERSIONS = [1, 2];
+const MAX_NUMBER = 1_000_000_000_000;
 
 export function emptyState() {
   return {
     version: SCHEMA_VERSION,
     items: [],
     history: [],
-    settings: { monthlyExpensesCents: null, hideAmounts: false, lastBackupAt: null },
+    settings: {
+      monthlyExpensesCents: null,
+      hideAmounts: false,
+      lastBackupAt: null,
+      quotesToken: '',
+    },
   };
 }
 
@@ -46,17 +56,59 @@ function cents(value, field, { optional = false, negative = false } = {}) {
   return value;
 }
 
+function decimal(value, field, { positive = false } = {}) {
+  if (value === null || value === undefined) return null;
+  const valid =
+    typeof value === 'number' && value <= MAX_NUMBER && (positive ? value > 0 : value >= 0);
+  if (!valid) fail(`${field} no es válido`);
+  return value;
+}
+
+/** Datos de una inversión apuntada por participaciones. */
+function position(raw, invest) {
+  const units = invest ? decimal(raw.units, 'El número de participaciones', { positive: true }) : null;
+  if (units === null) {
+    return {
+      symbol: null, isin: '', units: null, avgPrice: null, price: null, priceDate: null,
+      currency: 'EUR', fx: null, buyFx: null, priceCheckedAt: null,
+    };
+  }
+  const currency = normalizeCurrency(raw.currency ?? 'EUR') || fail('La divisa no es válida');
+  const foreign = currency !== 'EUR';
+  return {
+    symbol: isSymbol(raw.symbol) ? raw.symbol : null,
+    isin: text(raw.isin, 12),
+    units,
+    avgPrice: decimal(raw.avgPrice, 'El precio medio'),
+    price: decimal(raw.price, 'El precio actual') ?? fail('Falta el precio actual'),
+    priceDate: isISODate(raw.priceDate) ? raw.priceDate : null,
+    currency,
+    fx: foreign
+      ? (decimal(raw.fx, 'El cambio de divisa', { positive: true }) ?? fail('Falta el cambio de divisa'))
+      : 1,
+    buyFx: foreign ? decimal(raw.buyFx, 'El cambio de compra', { positive: true }) : null,
+    priceCheckedAt: isISODate(raw.priceCheckedAt) ? raw.priceCheckedAt : null,
+  };
+}
+
 export function normalizeItem(raw) {
   const category = getCategory(raw?.category) ?? fail('Categoría desconocida');
   const debt = category.kind === 'debt';
+  const invest = category.id === 'invest';
+  const holding = position(raw, invest);
+  const byUnits = holding.units !== null;
   const item = {
     id: text(raw.id, 80) || newId(),
     category: category.id,
     name: text(raw.name, 80) || category.singular,
     entity: text(raw.entity, 80),
-    valueCents: cents(raw.valueCents, 'La cantidad', { negative: category.id === 'bank' }),
+    // En las posiciones por participaciones el valor siempre se calcula.
+    valueCents: cents(byUnits ? positionValueCents(holding) : raw.valueCents, 'La cantidad', {
+      negative: category.id === 'bank',
+    }),
     contributedCents:
-      category.id === 'invest' ? cents(raw.contributedCents, 'Lo aportado', { optional: true }) : null,
+      invest && !byUnits ? cents(raw.contributedCents, 'Lo aportado', { optional: true }) : null,
+    ...holding,
     paymentCents: debt ? cents(raw.paymentCents, 'La cuota', { optional: true }) : null,
     initialCents: debt ? cents(raw.initialCents, 'El importe inicial', { optional: true }) : null,
     ratePct: null,
@@ -81,7 +133,8 @@ export function normalizeItem(raw) {
 
 export function normalizeState(raw) {
   if (!raw || typeof raw !== 'object') fail('El archivo no contiene datos');
-  if (raw.version !== SCHEMA_VERSION) fail('La copia es de una versión no compatible');
+  // La versión 1 se lee tal cual: los campos nuevos toman su valor por defecto.
+  if (!READABLE_VERSIONS.includes(raw.version)) fail('La copia es de una versión no compatible');
   if (!Array.isArray(raw.items) || !Array.isArray(raw.history)) fail('Faltan datos en la copia');
 
   const items = raw.items.map(normalizeItem);
@@ -108,6 +161,7 @@ export function normalizeState(raw) {
       }),
       hideAmounts: settings.hideAmounts === true,
       lastBackupAt: isISODate(settings.lastBackupAt) ? settings.lastBackupAt : null,
+      quotesToken: text(settings.quotesToken, 200),
     },
   };
 }
@@ -181,16 +235,46 @@ export function createStore(storage, { today = todayISO } = {}) {
     deleteItem(id) {
       commitItems(state.items.filter((item) => item.id !== id));
     },
-    /** Actualización rápida: todo lo incluido queda marcado como revisado hoy. */
+    /**
+     * Actualización rápida: todo lo incluido queda marcado como revisado hoy.
+     * Cada cambio trae `valueCents` o, en posiciones por participaciones, `price`.
+     */
     updateValues(changes) {
-      const values = new Map(changes.map((change) => [change.id, change.valueCents]));
+      const byId = new Map(changes.map((change) => [change.id, change]));
       commitItems(
-        state.items.map((item) =>
-          values.has(item.id)
-            ? normalizeItem({ ...item, valueCents: values.get(item.id), updatedAt: today() })
-            : item,
-        ),
+        state.items.map((item) => {
+          const change = byId.get(item.id);
+          if (!change) return item;
+          const next = { ...item, updatedAt: today() };
+          if (item.units === null) next.valueCents = change.valueCents;
+          else if (change.price !== item.price) {
+            next.price = change.price;
+            next.priceDate = today();
+          }
+          return normalizeItem(next);
+        }),
       );
+    },
+    /** Aplica precios recién consultados, salvo que el activo haya cambiado entretanto. */
+    applyQuotes(updates) {
+      const byId = new Map(updates.map((update) => [update.id, update]));
+      let touched = false;
+      const items = state.items.map((item) => {
+        const update = byId.get(item.id);
+        const stale =
+          !update || item.units === null || item.symbol !== update.symbol || item.currency !== update.currency;
+        if (stale) return item;
+        touched = true;
+        return normalizeItem({
+          ...item,
+          price: update.price ?? item.price,
+          priceDate: update.priceDate ?? item.priceDate,
+          fx: update.fx ?? item.fx,
+          priceCheckedAt: update.checked ?? item.priceCheckedAt,
+          updatedAt: update.price ? today() : item.updatedAt,
+        });
+      });
+      if (touched) commitItems(items);
     },
     setSetting(key, value) {
       commit(normalizeState({ ...state, settings: { ...state.settings, [key]: value } }));
@@ -203,13 +287,18 @@ export function createStore(storage, { today = todayISO } = {}) {
       });
     },
     replace(next) {
-      commit(normalizeState(next));
+      const incoming = normalizeState(next);
+      // Las copias no llevan la clave: se conserva la de este dispositivo.
+      incoming.settings.quotesToken ||= state.settings.quotesToken;
+      commit(incoming);
     },
     clear() {
       commit(emptyState());
     },
     exportBackup() {
-      return JSON.stringify({ app: 'patrimonio', exportedAt: today(), data: state }, null, 2);
+      // La clave de precios es secreta y el archivo de copia no va cifrado.
+      const data = { ...state, settings: { ...state.settings, quotesToken: '' } };
+      return JSON.stringify({ app: 'patrimonio', exportedAt: today(), data }, null, 2);
     },
   };
 }

@@ -127,6 +127,8 @@ h3 {
 
 .page,
 .card,
+.stack,
+.search-box,
 .sheet-body > div,
 .sheet-body form,
 .card form {
@@ -640,7 +642,8 @@ h3 {
   align-items: flex-end;
 }
 
-.item-name {
+.item-name,
+.item-main .item-sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -891,6 +894,8 @@ h3 {
 }
 
 input[type='text'],
+input[type='password'],
+select,
 textarea {
   width: 100%;
   min-height: 48px;
@@ -917,6 +922,84 @@ input[aria-invalid='true'] {
 .check input {
   width: 22px;
   height: 22px;
+}
+
+/* Inversiones */
+
+.search-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.btn-small {
+  width: auto;
+  min-height: 48px;
+}
+
+.results {
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.results:empty,
+.search-box .muted:empty,
+.chosen:empty,
+.preview:empty {
+  display: none;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  font-size: 15px;
+}
+
+.asset {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 15px;
+}
+
+.pnl {
+  display: flex;
+  flex-direction: column;
+}
+
+.pnl strong {
+  font-size: 24px;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+}
+
+.steps a {
+  color: var(--accent);
 }
 
 .sticky-actions {

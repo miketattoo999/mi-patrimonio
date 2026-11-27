@@ -3,11 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <!-- La app no puede cargar ni enviar nada fuera de su propia dirección. -->
+    <!-- Fuera de su dirección, la app solo puede hablar con los dos servicios de precios. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; connect-src 'self' https://api.leeway.tech https://api.frankfurter.dev; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
+    <meta name="referrer" content="no-referrer" />
     <title>Mi Patrimonio</title>
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f7" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
