@@ -1,0 +1,9 @@
+# Notas internas: no se publican
+CLAUDE.md
+.claude/
+
+# Copias de seguridad con datos reales: nunca se suben
+patrimonio-copia-*.json
+*.backup.json
+
+node_modules/
